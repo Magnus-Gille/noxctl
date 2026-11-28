@@ -9,7 +9,8 @@ automatic: every Accounted write is one explicit operator command.
 ## Configuration
 
 A JSON file (owned regular file, not a symlink, at most 8 KB, not group/world writable) with
-exactly these keys; it holds identities and paths, never credentials:
+exactly these keys, plus the optional `stages` below; it holds identities and paths, never
+credentials:
 
 ```json
 {
@@ -24,6 +25,14 @@ exactly these keys; it holds identities and paths, never credentials:
   "revision": "64-hex SHA256 of the reviewed host artifact"
 }
 ```
+
+Optional `"stages": { "issue": true, "payments": true, "credits": true }` turns on the opt-in
+mirror stages (NOX-211/NOX-212). It is the only switch: the CLI has no flag or environment
+variable for it. Absent, `{}` or all `false` means invoices only. Each value must be exactly
+`true` or `false`, no other key is accepted, and `payments` or `credits` require `issue` (both
+need an issued invoice). Each enabled stage turns on its staged tools in the host and its request
+shapes in the Accounted client allowlist. `status` prints the active stages (`stages: none` by
+default).
 
 The Fortnox transport is the existing profile auth (`profile` is bound with the same mechanism as
 `noxctl --profile`). The Accounted API key is read per request from the macOS keychain with
@@ -405,8 +414,8 @@ Marking a Fortnox invoice as sent (`/print`) is mirrored onto Accounted
 need it, because Accounted mark-paid and credit require an issued invoice.
 
 - `createPilotHost(config, { enableInvoiceIssue: true })` stages `fortnox_invoice_pdf` with
-  `markSent: true` (observed as `markInvoicePrinted`). The default is off, and the operator CLI
-  never sets it. Like the other opt-in stages, it requires the host preflight and serialized
+  `markSent: true` (observed as `markInvoicePrinted`). The default is off; the operator
+  bootstrap sets it only from `stages.issue` in the config file. Like the other opt-in stages, it requires the host preflight and serialized
   execution.
 - Preflight `markInvoicePrinted` (`{ documentNumber, markSent: true }`): accepts only an applied
   strict invoice that has no issue record yet. `outputPath` and `overwrite` are refused; the
@@ -415,11 +424,19 @@ need it, because Accounted mark-paid and credit require an issued invoice.
   the draft back, posts mark-sent and reads the invoice back as `sent`.
 - The Accounted client allows the extra request shapes only when the host passes `stages`
   (`issue`: mark-sent; `credits`: credit; `payments`: mark-paid, its dry run and the payment
-  readbacks). The operator bootstrap passes none, so the production client stays narrow.
+  readbacks). The operator bootstrap passes exactly the stages the config file enables, so
+  without `stages` the production client stays as narrow as before.
 - Synthetic Fortnox serves `/preview` and `/print` (which sets `Sent: true`).
 
 With the issue stage, a booked payment previews end to end with the real adapter, and a credit
-passes its preflight (synthetic tests). Remaining before any of this runs for real: Magnus
-decides whether to enable the flags, and the operator bootstrap and the Accounted client
-`stages` are wired to that decision. The mark-paid and credit target routes are only tested
-against fakes.
+passes its preflight (synthetic tests).
+
+### Accounted route contract (checked 2026-11-28)
+
+The adapters were compared, read-only, against Accounted's mark-sent, mark-paid and credit
+routes and the invoice and journal-entry GETs on Accounted main. Issue and credit match. The
+mark-paid response has no `payment_id` (an earlier candidate route had one): it returns the
+invoice row and the payment voucher's `journal_entry_id`. `AccountedInvoicePaymentAdapter`
+therefore uses that journal entry id as the payment's target identity, and the readback selects
+the one payment row (`GET ?expand=payments`) that carries it; zero or two such rows never match.
+Nothing has been sent to a real Accounted company: enabling `stages` is the operator's decision.

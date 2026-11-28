@@ -64,6 +64,104 @@ describe('config', () => {
   });
 });
 
+describe('config stages (NOX-211)', () => {
+  it('has no stages unless the file names them', () => {
+    const root = tempRoot();
+    expect(loadPilotConfig(configFor(root).path).stages).toBeUndefined();
+  });
+
+  it.each([
+    [{}],
+    [{ issue: true }],
+    [{ issue: true, payments: true }],
+    [{ issue: true, credits: true }],
+    [{ issue: true, payments: true, credits: true }],
+    [{ issue: false, payments: false }],
+  ])('accepts stages %j', (stages) => {
+    const root = tempRoot();
+    expect(loadPilotConfig(configFor(root, { stages }).path).stages).toEqual(stages);
+  });
+
+  it.each([
+    [null],
+    [[]],
+    ['issue'],
+    [{ issue: 'yes' }],
+    [{ issue: 1 }],
+    [{ issue: true, refunds: true }],
+    [{ payments: true }],
+    [{ credits: true }],
+    [{ issue: false, payments: true }],
+  ])('refuses stages %j', (stages) => {
+    const root = tempRoot();
+    expect(() => loadPilotConfig(configFor(root, { stages }).path)).toThrow(/stages/);
+  });
+
+  it('maps stages onto the host flags and the Accounted client allowlists', async () => {
+    const { pilotStageOptions } = await import('../../src/pilot/bootstrap.js');
+    const root = tempRoot();
+    expect(pilotStageOptions(loadPilotConfig(configFor(root).path))).toEqual({
+      host: {},
+      client: {},
+    });
+    expect(
+      pilotStageOptions(
+        loadPilotConfig(
+          configFor(root, { stages: { issue: true, payments: true, credits: false } }).path,
+        ),
+      ),
+    ).toEqual({
+      host: { enableInvoiceIssue: true, enableInvoicePayments: true },
+      client: { stages: { issue: true, payments: true } },
+    });
+  });
+
+  it('opens a bootstrap host with the configured stages and reports them in status', async () => {
+    const { openPilotHost } = await import('../../src/pilot/bootstrap.js');
+    const root = tempRoot();
+    const plain = await openPilotHost({
+      configPath: configFor(root).path,
+      synthetic: true,
+      headDir: join(root, 'heads'),
+    });
+    try {
+      expect(plain.stages).toEqual([]);
+      expect((await statusCommand(plain)).message).toMatch(/^stages: none$/m);
+    } finally {
+      await plain.close();
+    }
+    const other = tempRoot();
+    const host = await openPilotHost({
+      configPath: configFor(other, { stages: { issue: true, payments: true } }).path,
+      synthetic: true,
+      headDir: join(other, 'heads'),
+    });
+    try {
+      expect(host.stages).toEqual(['issue', 'payments']);
+      expect((await statusCommand(host)).message).toMatch(/^stages: issue, payments$/m);
+      const client = await connect(host);
+      // Enabled tools reach their preflight (which refuses: nothing is mirrored); credits do not.
+      for (const [tool, args] of [
+        ['fortnox_invoice_pdf', { documentNumber: '1', markSent: true }],
+        [
+          'fortnox_create_invoice_payment',
+          { InvoiceNumber: 1, Amount: 1, PaymentDate: '2026-11-05' },
+        ],
+        ['fortnox_bookkeep_invoice_payment', { paymentNumber: '1' }],
+      ] as const)
+        expect(textOf(await stagedCreate(client, tool, args))).not.toMatch(
+          /outside staged contract/,
+        );
+      expect(
+        textOf(await stagedCreate(client, 'fortnox_credit_invoice', { documentNumber: '1' })),
+      ).toMatch(/outside staged contract/);
+      await client.close();
+    } finally {
+      await host.close();
+    }
+  });
+});
+
 describe('preview and drain-one', () => {
   async function pendingCustomer() {
     const h = await makeHost();
