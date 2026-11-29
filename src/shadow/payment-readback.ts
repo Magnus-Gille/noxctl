@@ -34,7 +34,8 @@ const expectation = z
   .object({
     companyId: uuid,
     invoiceId: uuid,
-    paymentId: uuid,
+    /** Optional: Accounted's mark-paid response names no payment row; the journal id selects it. */
+    paymentId: uuid.optional(),
     journalId: uuid,
     paymentDate: date,
     amount: cents.refine((value) => value > 0),
@@ -118,8 +119,11 @@ export async function verifyAccountedPaymentReadback(
   if (!parsed.success) return false;
   const plan = parsed.data;
   if (
-    new Set([plan.invoiceId, plan.paymentId, plan.journalId].map((id) => id.toLowerCase())).size !==
-      3 ||
+    new Set(
+      [plan.invoiceId, plan.journalId, ...(plan.paymentId ? [plan.paymentId] : [])].map((id) =>
+        id.toLowerCase(),
+      ),
+    ).size !== (plan.paymentId ? 3 : 2) ||
     !balanced(plan.lines)
   )
     return false;
@@ -140,14 +144,23 @@ export async function verifyAccountedPaymentReadback(
   );
   if (!parent.success || parent.data.id !== plan.invoiceId) return false;
   const seen = new Set<string>();
-  let selected: unknown;
+  // Exactly one payment row carries this payment's journal entry (and the expected row id, when
+  // the caller knows one). Two rows on one voucher, or a duplicate row id, is never a match.
+  const selected: unknown[] = [];
   for (const row of parent.data.payments) {
-    const identity = z.object({ id: uuid }).safeParse(row);
+    const identity = z.object({ id: uuid, journal_entry_id: z.unknown() }).safeParse(row);
     if (!identity.success || seen.has(identity.data.id.toLowerCase())) return false;
     seen.add(identity.data.id.toLowerCase());
-    if (identity.data.id === plan.paymentId) selected = row;
+    const journalMatches =
+      typeof identity.data.journal_entry_id === 'string' &&
+      identity.data.journal_entry_id.toLowerCase() === plan.journalId.toLowerCase();
+    if (journalMatches || (plan.paymentId !== undefined && identity.data.id === plan.paymentId))
+      selected.push(row);
   }
-  const row = payment.safeParse(selected);
+  if (selected.length !== 1) return false;
+  if (plan.paymentId !== undefined && (selected[0] as { id: string }).id !== plan.paymentId)
+    return false;
+  const row = payment.safeParse(selected[0]);
   if (
     !row.success ||
     row.data.payment_date !== plan.paymentDate ||

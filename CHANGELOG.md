@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Pilot: mirror stages are switched in the config file (NOX-211).** An optional
+  `stages` object (`issue`, `payments`, `credits`) in the pilot config turns on the
+  matching staged tools and Accounted client allowlist entries; `payments` and
+  `credits` require `issue`. Absent means invoices only, as before. `status` prints
+  the active stages.
+
+### Fixed
+
+- **Pilot: the payment adapter matches Accounted's real mark-paid response
+  (NOX-211).** The route returns no `payment_id`, so every payment would have ended
+  `target_unknown`. The payment's identity is now the voucher's `journal_entry_id`,
+  and the readback selects the single payment row carrying it.
+
 ## [0.16.0] - 2026-11-26
 
 ### Changed
