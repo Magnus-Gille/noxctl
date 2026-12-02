@@ -336,8 +336,8 @@ function makeTransport(
             total: 125,
             paid_amount: options.wrongCommitAmount ? 124 : 125,
             remaining_amount: 0,
+            invoice_number: 'A-10',
             paid_at: '2026-01-15T12:00:00Z',
-            payment_id: paymentId,
             journal_entry_id: journalId,
             warnings: [],
           },
@@ -509,18 +509,18 @@ describe('synthetic-only Accounted invoice payment adapter queue integration', (
         ],
       });
       expect(commits[0]?.idempotencyKey).toBeTruthy();
-      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: paymentId });
-      expect(queue.get(bookkeepPaymentId)).toMatchObject({ state: 'applied', targetId: paymentId });
+      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: journalId });
+      expect(queue.get(bookkeepPaymentId)).toMatchObject({ state: 'applied', targetId: journalId });
       queue.close();
       queue = await openShadowQueue(root, binding);
       expect(queue.resolveIdentity('invoice-payment', '17')).toMatchObject({
         state: 'ready',
         resource: 'invoice-payment',
         sourceId: '17',
-        targetId: paymentId,
+        targetId: journalId,
       });
-      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: paymentId });
-      expect(queue.get(bookkeepPaymentId)).toMatchObject({ state: 'applied', targetId: paymentId });
+      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: journalId });
+      expect(queue.get(bookkeepPaymentId)).toMatchObject({ state: 'applied', targetId: journalId });
       expect(
         await queue.drainPaymentAware(normalAdapter, paymentAdapter(queue, transport.request)),
       ).toMatchObject({ state: 'idle' });
@@ -540,7 +540,7 @@ describe('synthetic-only Accounted invoice payment adapter queue integration', (
       expect(result.state).toBe('unknown');
       expect(queue.get(createPaymentId)).toMatchObject({
         state: 'target_unknown',
-        targetId: paymentId,
+        targetId: journalId,
       });
       queue.close();
       queue = await openShadowQueue(root, binding);
@@ -551,8 +551,8 @@ describe('synthetic-only Accounted invoice payment adapter queue integration', (
           paymentAdapter(queue, transport.request),
         ),
       ).toBe(true);
-      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: paymentId });
-      expect(queue.get(bookkeepPaymentId)).toMatchObject({ state: 'applied', targetId: paymentId });
+      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: journalId });
+      expect(queue.get(bookkeepPaymentId)).toMatchObject({ state: 'applied', targetId: journalId });
       expect(transport.calls.slice(before).every((call) => call.method === 'GET')).toBe(true);
       expect(transport.commitCount).toBe(1);
     } finally {
@@ -589,7 +589,7 @@ describe('synthetic-only Accounted invoice payment adapter queue integration', (
       expect((await runToBookedPayment(queue, transport.request)).state).toBe('unknown');
       expect(queue.get(createPaymentId)).toMatchObject({
         state: 'target_unknown',
-        targetId: paymentId,
+        targetId: journalId,
       });
       expect(queue.get(createPaymentId)?.targetReceipt).toMatchObject({ complete: false });
       queue.close();
@@ -602,7 +602,7 @@ describe('synthetic-only Accounted invoice payment adapter queue integration', (
       ).toBe(false);
       expect(queue.get(createPaymentId)).toMatchObject({
         state: 'target_unknown',
-        targetId: paymentId,
+        targetId: journalId,
       });
       expect(transport.commitCount).toBe(1);
     } finally {
@@ -732,12 +732,6 @@ describe('adversarial payment mutation receipts and recovery', () => {
         data.paid_at = '2026-01-14T12:00:00Z';
       },
     },
-    {
-      name: 'journal and payment IDs collide',
-      mutate: (data) => {
-        data.journal_entry_id = paymentId;
-      },
-    },
     { name: 'non-200 response', status: 201, mutate: () => {} },
     {
       name: 'warnings in mutation response',
@@ -764,8 +758,8 @@ describe('adversarial payment mutation receipts and recovery', () => {
         expect((await runToBookedPayment(queue, request)).state).toBe('unknown');
         expect(queue.get(createPaymentId)).toMatchObject({
           state: 'target_unknown',
-          targetId: paymentId,
-          targetReceipt: { complete: false, data: { id: paymentId } },
+          targetId: journalId,
+          targetReceipt: { complete: false, data: { id: journalId } },
         });
         const before = transport.calls.length;
         expect(
@@ -780,32 +774,45 @@ describe('adversarial payment mutation receipts and recovery', () => {
     },
   );
 
-  it('keeps a mutation response without payment_id unknown and never replays after reopen', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'invoice-payment-missing-row-id-'));
-    let queue = await openShadowQueue(root, binding);
-    const transport = makeTransport();
-    const request = async (input: AccountedRequest) => {
-      const response = await transport.request(input);
-      if (input.method !== 'POST' || !input.path.endsWith('/mark-paid')) return response;
-      const json = structuredClone(response.json) as { data: Record<string, unknown> };
-      delete json.data.payment_id;
-      return { ...response, json };
-    };
-    try {
-      expect((await runToBookedPayment(queue, request)).state).toBe('unknown');
-      expect(queue.get(createPaymentId)).toMatchObject({ state: 'target_unknown' });
-      expect(queue.get(createPaymentId)?.targetId).toBeUndefined();
-      queue.close();
-      queue = await openShadowQueue(root, binding);
-      expect(
-        await queue.drainPaymentAware(normalAdapter, paymentAdapter(queue, request)),
-      ).toMatchObject({ state: 'idle' });
-      expect(transport.commitCount).toBe(1);
-    } finally {
-      queue.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+  it.each([
+    ['without journal_entry_id', (data: Record<string, unknown>) => delete data.journal_entry_id],
+    [
+      'with a malformed journal_entry_id',
+      (data: Record<string, unknown>) => (data.journal_entry_id = 'x'),
+    ],
+    [
+      'whose journal_entry_id is the invoice id',
+      (data: Record<string, unknown>) => (data.journal_entry_id = invoiceId),
+    ],
+  ])(
+    'keeps a mutation response %s unknown and never replays after reopen',
+    async (_name, strip) => {
+      const root = mkdtempSync(join(tmpdir(), 'invoice-payment-missing-row-id-'));
+      let queue = await openShadowQueue(root, binding);
+      const transport = makeTransport();
+      const request = async (input: AccountedRequest) => {
+        const response = await transport.request(input);
+        if (input.method !== 'POST' || !input.path.endsWith('/mark-paid')) return response;
+        const json = structuredClone(response.json) as { data: Record<string, unknown> };
+        strip(json.data);
+        return { ...response, json };
+      };
+      try {
+        expect((await runToBookedPayment(queue, request)).state).toBe('unknown');
+        expect(queue.get(createPaymentId)).toMatchObject({ state: 'target_unknown' });
+        expect(queue.get(createPaymentId)?.targetId).toBeUndefined();
+        queue.close();
+        queue = await openShadowQueue(root, binding);
+        expect(
+          await queue.drainPaymentAware(normalAdapter, paymentAdapter(queue, request)),
+        ).toMatchObject({ state: 'idle' });
+        expect(transport.commitCount).toBe(1);
+      } finally {
+        queue.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('converts a transport TargetNotDispatchedError during commit into unknown and disables retry', async () => {
     const root = mkdtempSync(join(tmpdir(), 'invoice-payment-dispatch-boundary-'));
@@ -910,7 +917,7 @@ describe('adversarial payment mutation receipts and recovery', () => {
       expect((await runToBookedPayment(queue, request)).state).toBe('unknown');
       expect(queue.get(createPaymentId)).toMatchObject({
         state: 'target_unknown',
-        targetId: paymentId,
+        targetId: journalId,
         targetReceipt: { complete: true },
       });
       queue.close();
@@ -921,7 +928,7 @@ describe('adversarial payment mutation receipts and recovery', () => {
       ).toBe(true);
       expect(transport.calls.slice(before).length).toBeGreaterThan(0);
       expect(transport.calls.slice(before).every((call) => call.method === 'GET')).toBe(true);
-      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: paymentId });
+      expect(queue.get(createPaymentId)).toMatchObject({ state: 'applied', targetId: journalId });
       expect(transport.commitCount).toBe(1);
     } finally {
       queue.close();
@@ -978,8 +985,8 @@ describe('payment adapter boundary evidence', () => {
     try {
       expect((await runToBookedPayment(queue, request)).state).toBe('unknown');
       expect(queue.get(createPaymentId)).toMatchObject({
-        targetId: paymentId,
-        targetReceipt: { complete: false, data: { id: paymentId } },
+        targetId: journalId,
+        targetReceipt: { complete: false, data: { id: journalId } },
       });
       expect(
         await queue.reconcilePaymentGroup(createPaymentId, paymentAdapter(queue, request)),

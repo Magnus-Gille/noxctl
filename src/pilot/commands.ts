@@ -125,6 +125,7 @@ export async function statusCommand(host: PilotHost): Promise<CommandResult> {
         : `${Math.round(status.oldestUnappliedAgeMs / 1000)}s`
     }`,
     `storage: ${host.isStorageOk() ? 'ok' : 'NOT OK (backup pending/failed)'}`,
+    `stages: ${host.stages.length ? host.stages.join(', ') : 'none'}`,
   ];
   const open = status.items.filter((i) => i.state !== 'applied' && i.state !== 'source_cancelled');
   lines.push(open.length ? 'not applied:' : 'not applied: none');

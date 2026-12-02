@@ -246,6 +246,64 @@ describe('verifyAccountedPaymentReadback', () => {
     await expect(verifyAccountedPaymentReadback(expected(), fixture.request)).resolves.toBe(true);
   });
 
+  describe('without a payment row id (Accounted mark-paid names only the journal entry)', () => {
+    const byJournal = (): PaymentReadbackExpected => {
+      const value = expected();
+      delete value.paymentId;
+      return value;
+    };
+
+    it('selects the one payment row that carries the journal entry', async () => {
+      const other = invoicePayment({
+        id: OTHER_LINE_ID,
+        payment_date: '2026-02-01',
+        amount: 75,
+        journal_entry_id: '99999999-9999-4999-8999-999999999999',
+      });
+      const fixture = syntheticRequest({
+        invoiceBody: { data: invoice({ payments: [other, invoicePayment()] }) },
+      });
+      await expect(verifyAccountedPaymentReadback(byJournal(), fixture.request)).resolves.toBe(
+        true,
+      );
+    });
+
+    it.each([
+      ['no row carries the journal entry', [invoicePayment({ journal_entry_id: OTHER_LINE_ID })]],
+      [
+        'two rows carry the journal entry',
+        [invoicePayment(), invoicePayment({ id: OTHER_LINE_ID })],
+      ],
+    ])('rejects when %s', async (_label, payments) => {
+      const fixture = syntheticRequest({ invoiceBody: { data: invoice({ payments }) } });
+      await expect(verifyAccountedPaymentReadback(byJournal(), fixture.request)).resolves.toBe(
+        false,
+      );
+      expect(fixture.calls).toHaveLength(1);
+    });
+
+    it('rejects a journal id equal to the invoice id', async () => {
+      const value = { ...byJournal(), journalId: INVOICE_ID };
+      const fixture = syntheticRequest({ expected: value });
+      await expect(verifyAccountedPaymentReadback(value, fixture.request)).resolves.toBe(false);
+      expect(fixture.calls).toHaveLength(0);
+    });
+  });
+
+  it('rejects a known payment row id whose row carries another journal entry', async () => {
+    const fixture = syntheticRequest({
+      invoiceBody: {
+        data: invoice({
+          payments: [
+            invoicePayment({ journal_entry_id: OTHER_LINE_ID }),
+            invoicePayment({ id: OTHER_LINE_ID }),
+          ],
+        }),
+      },
+    });
+    await expect(verifyAccountedPaymentReadback(expected(), fixture.request)).resolves.toBe(false);
+  });
+
   it('accepts the alternate supported invoice_paid source type when expected explicitly', async () => {
     const value = { ...expected(), journalSourceType: 'invoice_paid' as const };
     const fixture = syntheticRequest({
