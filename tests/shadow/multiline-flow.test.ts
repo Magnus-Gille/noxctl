@@ -377,7 +377,6 @@ function makeTransport(
             paid_amount: 375,
             remaining_amount: 0,
             paid_at: '2026-01-15T12:00:00Z',
-            payment_id: paymentId,
             journal_entry_id: journalId,
             warnings: [],
           },
@@ -586,7 +585,7 @@ describe('synthetic two-row invoice and payment flow', () => {
       });
       expect(queue.resolveIdentity('invoice-payment', '17')).toMatchObject({
         state: 'ready',
-        targetId: paymentId,
+        targetId: journalId,
       });
       expect(
         await queue.drainPaymentAware(normalAdapter, paymentAdapter(queue, transport.request)),
@@ -606,7 +605,7 @@ describe('synthetic two-row invoice and payment flow', () => {
       expect((await runToBookedPayment(queue, transport.request)).state).toBe('unknown');
       expect(queue.get(createPaymentId)).toMatchObject({
         state: 'target_unknown',
-        targetId: paymentId,
+        targetId: journalId,
       });
       queue.close();
       queue = await openShadowQueue(root, binding);
@@ -621,7 +620,7 @@ describe('synthetic two-row invoice and payment flow', () => {
       expect(transport.calls.slice(before).every((call) => call.method === 'GET')).toBe(true);
       expect(queue.resolveIdentity('invoice-payment', '17')).toMatchObject({
         state: 'ready',
-        targetId: paymentId,
+        targetId: journalId,
       });
       expect(transport.commitCount).toBe(1);
     } finally {
@@ -657,7 +656,7 @@ describe('synthetic two-row invoice and payment flow', () => {
       expect((await runToBookedPayment(queue, transport.request)).state).toBe('unknown');
       expect(queue.get(createPaymentId)).toMatchObject({
         state: 'target_unknown',
-        targetId: paymentId,
+        targetId: journalId,
         targetReceipt: { complete: true },
       });
       queue.close();
@@ -672,7 +671,7 @@ describe('synthetic two-row invoice and payment flow', () => {
       expect(transport.calls.slice(before).every((call) => call.method === 'GET')).toBe(true);
       expect(queue.get(createPaymentId)).toMatchObject({
         state: 'target_unknown',
-        targetId: paymentId,
+        targetId: journalId,
       });
       expect(transport.commitCount).toBe(1);
     } finally {

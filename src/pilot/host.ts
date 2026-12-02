@@ -72,6 +72,40 @@ export interface PilotConfig {
   keychainService: string;
   keychainAccount: string;
   revision: string;
+  /**
+   * Opt-in mirror stages (NOX-211/NOX-212). Absent or all false: invoices only. Payments and
+   * credits need an issued invoice, so either one requires `issue`.
+   */
+  stages?: PilotStages;
+}
+export interface PilotStages {
+  issue?: boolean;
+  payments?: boolean;
+  credits?: boolean;
+}
+export type PilotStageName = keyof PilotStages;
+const STAGE_NAMES: readonly PilotStageName[] = ['issue', 'payments', 'credits'];
+
+/** Enabled stage names in fixed order. */
+export function enabledStages(stages: PilotStages | undefined): PilotStageName[] {
+  return STAGE_NAMES.filter((name) => stages?.[name] === true);
+}
+
+function parseStages(value: unknown): PilotStages {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid pilot configuration: stages must be an object');
+  const stages = value as Record<string, unknown>;
+  for (const [key, flag] of Object.entries(stages)) {
+    if (!(STAGE_NAMES as readonly string[]).includes(key))
+      throw new Error(`Invalid pilot configuration: unknown stages key ${JSON.stringify(key)}`);
+    if (typeof flag !== 'boolean')
+      throw new Error(`Invalid pilot configuration: stages.${key} must be true or false`);
+  }
+  if ((stages.payments === true || stages.credits === true) && stages.issue !== true)
+    throw new Error(
+      'Invalid pilot configuration: stages.payments and stages.credits need stages.issue',
+    );
+  return { ...stages } as PilotStages;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -102,8 +136,9 @@ export function loadPilotConfig(path: string): PilotConfig {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new Error('Invalid pilot configuration');
   const config = raw as Record<string, unknown>;
+  const optional = 'stages' in config ? 1 : 0;
   if (
-    Object.keys(config).length !== CONFIG_KEYS.length ||
+    Object.keys(config).length !== CONFIG_KEYS.length + optional ||
     CONFIG_KEYS.some((key) => !(key in config)) ||
     config.version !== 1
   )
@@ -125,6 +160,7 @@ export function loadPilotConfig(path: string): PilotConfig {
     throw new Error('Pilot accountedOrigin must be exactly https://host[:port]');
   if (!/^[a-f0-9]{64}$/.test(config.revision as string))
     throw new Error('Pilot revision must be a SHA256 hex digest');
+  if (optional) config.stages = parseStages(config.stages);
   return config as unknown as PilotConfig;
 }
 
@@ -157,6 +193,8 @@ export type BackupResult = { ok: true; directory: string } | { ok: false; reason
 
 export interface PilotHost {
   readonly config: PilotConfig;
+  /** Mirror stages this host stages, from its deps (not from the config file). */
+  readonly stages: readonly PilotStageName[];
   readonly directory: string;
   readonly queue: ShadowQueue;
   readonly staged: StagedServer;
@@ -653,6 +691,11 @@ export async function createPilotHost(
 
   const host: PilotHost = {
     config,
+    stages: enabledStages({
+      issue: deps.enableInvoiceIssue === true,
+      payments: deps.enableInvoicePayments === true,
+      credits: deps.enableInvoiceCredits === true,
+    }),
     directory,
     queue,
     staged,

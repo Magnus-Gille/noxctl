@@ -94,16 +94,23 @@ function validMutation(response: AccountedResponse, plan: InvoicePaymentPlan): b
     settled(value, plan) &&
     value.dry_run !== true &&
     (!plain(meta) || meta.dry_run !== true) &&
-    typeof value.payment_id === 'string' &&
-    UUID.test(value.payment_id) &&
-    typeof value.journal_entry_id === 'string' &&
-    UUID.test(value.journal_entry_id) &&
-    new Set(
-      [plan.targetInvoiceId, value.payment_id, value.journal_entry_id].map((id) =>
-        id.toLowerCase(),
-      ),
-    ).size === 3
+    paymentJournalId(value, plan) !== undefined
   );
+}
+/**
+ * Accounted's mark-paid response carries no payment-row id: the payment voucher's
+ * `journal_entry_id` is the identity the route returns, and readback finds the payment row by it.
+ */
+function paymentJournalId(
+  value: Record<string, unknown> | undefined,
+  plan: InvoicePaymentPlan,
+): string | undefined {
+  const id = value?.journal_entry_id;
+  return typeof id === 'string' &&
+    UUID.test(id) &&
+    id.toLowerCase() !== plan.targetInvoiceId.toLowerCase()
+    ? id
+    : undefined;
 }
 function receipt(
   plan: InvoicePaymentPlan,
@@ -261,12 +268,11 @@ export class AccountedInvoicePaymentAdapter implements ShadowPaymentAdapter {
     return prepared.request;
   }
 
-  private readback(plan: InvoicePaymentPlan, paymentId: string, journalId: string) {
+  private readback(plan: InvoicePaymentPlan, journalId: string) {
     return verifyAccountedPaymentReadback(
       {
         companyId: plan.targetCompany,
         invoiceId: plan.targetInvoiceId,
-        paymentId,
         journalId,
         paymentDate: plan.source.paymentDate,
         amount: plan.source.amount,
@@ -357,9 +363,9 @@ export class AccountedInvoicePaymentAdapter implements ShadowPaymentAdapter {
       body: plan.body,
       idempotencyKey,
     });
-    const paymentId = data(response.json)?.payment_id;
-    if (typeof paymentId !== 'string' || !UUID.test(paymentId))
-      throw new Error('Payment mutation has no valid payment-row identity; do not retry');
+    const paymentId = paymentJournalId(data(response.json), plan);
+    if (paymentId === undefined)
+      throw new Error('Payment mutation has no valid payment journal identity; do not retry');
     let saved: ReturnType<typeof receipt>;
     let detached: AccountedResponse;
     try {
@@ -373,8 +379,7 @@ export class AccountedInvoicePaymentAdapter implements ShadowPaymentAdapter {
         cause: new Error('Payment mutation receipt is incomplete or contradictory'),
       });
     try {
-      const journalId = data(detached.json)!.journal_entry_id as string;
-      if (!(await this.readback(plan, paymentId, journalId)))
+      if (!(await this.readback(plan, paymentId)))
         throw new Error('Payment readback differs from the source');
       this.current(group, plan);
     } catch (cause) {
@@ -404,14 +409,11 @@ export class AccountedInvoicePaymentAdapter implements ShadowPaymentAdapter {
     const plan = prepared.request;
     if (
       !validMutation(response, plan) ||
-      data(response.json)?.payment_id !== saved.targetId ||
+      paymentJournalId(data(response.json), plan) !== saved.targetId ||
       !isDeepStrictEqual(value, receipt(plan, saved.targetId, true, response))
     )
       return false;
-    if (
-      !(await this.readback(plan, saved.targetId, data(response.json)!.journal_entry_id as string))
-    )
-      return false;
+    if (!(await this.readback(plan, saved.targetId))) return false;
     const current = this.prepare(group);
     return 'request' in current && isDeepStrictEqual(current.request, plan);
   }
