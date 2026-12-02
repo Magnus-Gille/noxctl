@@ -1,5 +1,17 @@
 # Project Status
 
+## Status — 2026-12-02
+
+- **Released:** `noxctl@0.16.0` (release PR #264, `80f21d0`, 2026-11-28). npm publish verified and GitHub release created.
+- **Fixed in #263** (`da82ee8`): TermsOfPayment on invoice create/update (#253) and Fortnox Finans invoices reported as sent (#261). Both GitHub issues closed with a comment to the reporters; NOX-232 and NOX-233 closed.
+- **Merged after 0.16.0 (unreleased):**
+  - #267 (`f44dd44`, 2026-11-29, NOX-211/NOX-212): the pilot payment adapter now uses Accounted's real mark-paid response (payment identity = `journal_entry_id`, no `payment_id`); credits keyed by the credit note; an optional pilot config `stages` {issue, payments, credits} is the only switch (payments/credits need issue). No config changed; no live call to Fortnox or Accounted.
+  - Dependabot #265 (dev dependencies, patch/minor).
+- **Backlog (Plane NOX):** NOX-211 (high; pilot stays off until the owner sets `stages`), NOX-212, NOX-234 (payroll, new), NOX-175 and NOX-13 (waiting on Fortnox), NOX-176.
+- No open external GitHub issues.
+
+The sections below are earlier handoffs, kept for history.
+
 ## Night sprint — 2026-11-13/14 (Plane cycle "Nattsprint 13–14 nov: MCP-ergonomi och API-drift")
 
 Endpoint chosen by the owner: one branch and PR per ticket, independent cross-model
