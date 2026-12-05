@@ -32,6 +32,7 @@ import { registerRecurringTools } from './tools/recurrings.js';
 import { registerAnalyticsTools } from './tools/analytics.js';
 import { registerEmployeeTools } from './tools/employees.js';
 import { registerSalaryTransactionTools } from './tools/salarytransactions.js';
+import { registerPayrollTools } from './tools/payroll.js';
 import { registerAttendanceTransactionTools } from './tools/attendancetransactions.js';
 import { registerAbsenceTransactionTools } from './tools/absencetransactions.js';
 import { registerScheduleTimeTools } from './tools/scheduletimes.js';
@@ -107,6 +108,9 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
   registerAnalyticsTools(server, operations);
   registerEmployeeTools(server, operations);
   registerSalaryTransactionTools(server, operations);
+  // Payroll reads a local config (personnummer) and tax-table cache: host
+  // state, so only a local (not tenant-bound) server registers it.
+  if (!options.transport) registerPayrollTools(server, operations);
   registerAttendanceTransactionTools(server, operations);
   registerAbsenceTransactionTools(server, operations);
   registerScheduleTimeTools(server, operations);
