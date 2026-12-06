@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **`noxctl payroll`: own monthly payroll for one employee (NOX-234).** `payroll run`
+  calculates preliminary tax from Skatteverket's monthly tax table (imported with
+  `payroll tax-table-import`) and employer contributions from a per-year rate in a
+  local config, and books one salary voucher dated the payout day. `payroll agi`
+  writes the AGI XML (HU + IU, boxes for skattefri bilersättning and traktamente)
+  for manual upload. `payroll book-agi-payment` books the deposit to and the draw
+  from the tax account, so the bank row needs no correction. Dry run is the default,
+  booking needs `--commit`, a period is never booked twice, and every unsupported case
+  (jämkning, SINK, absence, sick pay, benefits, one-off amounts, reduced rates, more
+  than one employee) stops with an error. MCP: `fortnox_payroll_run`,
+  `fortnox_payroll_agi`, `fortnox_payroll_book_agi_payment` (local server only). See
+  `docs/payroll.md`.
+
 ### Changed
 
 - **Pilot: mirror stages are switched in the config file (NOX-211).** An optional

@@ -43,6 +43,7 @@ export const commandGroups: ReadonlyArray<readonly [string, readonly string[]]> 
       'absence-transactions',
       'attendance-transactions',
       'employees',
+      'payroll',
       'salary-transactions',
       'schedule-times',
     ],
