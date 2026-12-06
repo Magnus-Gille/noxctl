@@ -43,7 +43,9 @@ function toInt(text: string, what: string, lineNo: number): number {
 
 export function parseTaxTable(text: string): TaxTable {
   const rows: TaxTableRow[] = [];
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/);
+  // Skatteverket's file starts with a UTF-8 BOM. Read as latin1 (the file is
+  // otherwise ASCII) it arrives as the three characters U+00EF U+00BB U+00BF.
+  const lines = text.replace(/^(\u{FEFF}|\u00EF\u00BB\u00BF)/u, '').split(/\r?\n/);
   lines.forEach((raw, index) => {
     const lineNo = index + 1;
     const line = raw.replace(/\s+$/, '');

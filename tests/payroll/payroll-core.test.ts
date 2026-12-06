@@ -81,6 +81,13 @@ describe('tax table', () => {
     expect(parsed.rows[1].kind).toBe('percent');
   });
 
+  it("accepts the UTF-8 BOM that starts Skatteverket's file, decoded either way", () => {
+    const line = taxLine('B', 32, 1, 100, [0, 0, 0, 0, 0, 0]);
+    const latin1Bom = Buffer.from([0xef, 0xbb, 0xbf]).toString('latin1');
+    expect(parseTaxTable(`\u{FEFF}${line}\n`).rows).toHaveLength(1);
+    expect(parseTaxTable(`${latin1Bom}${line}\n`).rows).toHaveLength(1);
+  });
+
   it('looks up 25 000 kr in table 32 column 1 as 4 484 kr (published 2026 value)', () => {
     expect(lookupMonthlyTax(table, 32, 1, 25000)).toBe(4484);
     expect(lookupMonthlyTax(table, 32, 1, 24801)).toBe(4484);
