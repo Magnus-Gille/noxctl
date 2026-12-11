@@ -1,13 +1,15 @@
 # Project Status
 
-## Status — 2026-12-02
+## Status — 2026-12-11
 
 - **Released:** `noxctl@0.16.0` (release PR #264, `80f21d0`, 2026-11-28). npm publish verified and GitHub release created.
 - **Fixed in #263** (`da82ee8`): TermsOfPayment on invoice create/update (#253) and Fortnox Finans invoices reported as sent (#261). Both GitHub issues closed with a comment to the reporters; NOX-232 and NOX-233 closed.
 - **Merged after 0.16.0 (unreleased):**
-  - #267 (`f44dd44`, 2026-11-29, NOX-211/NOX-212): the pilot payment adapter now uses Accounted's real mark-paid response (payment identity = `journal_entry_id`, no `payment_id`); credits keyed by the credit note; an optional pilot config `stages` {issue, payments, credits} is the only switch (payments/credits need issue). No config changed; no live call to Fortnox or Accounted.
-  - Dependabot #265 (dev dependencies, patch/minor).
-- **Backlog (Plane NOX):** NOX-211 (high; pilot stays off until the owner sets `stages`), NOX-212, NOX-234 (payroll, new), NOX-175 and NOX-13 (waiting on Fortnox), NOX-176.
+  - #267 (`f44dd44`, 2026-11-29, NOX-211/NOX-212): the pilot payment adapter now uses Accounted's real mark-paid response (payment identity = `journal_entry_id`, no `payment_id`); credits keyed by the credit note; an optional pilot config `stages` {issue, payments, credits} is the only switch (payments/credits need issue).
+  - #270 (`1999de1`, 2026-12-11, NOX-234): `noxctl payroll` (run, agi, book-agi-payment, tax-table-import) plus 3 local-only MCP tools. Owner settings confirmed: tax table 34, salary account 7220, voucher series L (same as the previous payroll tool). Before the first real use: test the AGI file in Skatteverket's test service and run December in parallel with the previous tool.
+  - Dependabot #265, #269 (dev dependencies, patch/minor); #268 (cross-spawn pin).
+- **Pilot (NOX-211/NOX-212):** on 2026-12-11 the owner turned on `stages.issue` only in the live pilot config; payments and credits stay off. No preview or drain has run. The pilot's launcher needs a fresh permanent build from main, and the config `revision` still names the 2026-11-07 artifact.
+- **Backlog (Plane NOX):** NOX-211 (high), NOX-212, NOX-234 (open until the December parallel run), NOX-175 and NOX-13 (waiting on Fortnox), NOX-176 (parked). No active Plane cycle.
 - No open external GitHub issues.
 
 The sections below are earlier handoffs, kept for history.
