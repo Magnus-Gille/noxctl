@@ -44,6 +44,7 @@ const EXPECTED_NON_GET_LIST_READ_TOOLS = [
   'fortnox_general_ledger',
   'fortnox_income_statement',
   'fortnox_overdue_invoices',
+  'fortnox_payroll_agi', // builds the AGI XML; only reads vouchers when detecting allowances
   'fortnox_preflight_invoice',
   'fortnox_status',
   'fortnox_tax_report',

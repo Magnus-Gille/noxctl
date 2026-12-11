@@ -4645,6 +4645,301 @@ employees
     outputDetail(data as Record<string, unknown>, employeeDetailColumns, json(), 'Employee');
   });
 
+// --- payroll (own monthly payroll: tax table, vouchers, AGI file) ---
+const payroll = program
+  .command('payroll')
+  .description(
+    'Monthly payroll for one employee: tax-table calculation, salary voucher, AGI payment via the tax account, AGI XML file (see docs/payroll.md)',
+  );
+
+function parseWholeKronor(value: string): number {
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`"${value}" is not a whole number of kronor.`);
+  }
+  return Number(value);
+}
+
+function addPayrollPeriodOptions(cmd: Command): Command {
+  return cmd
+    .requiredOption('--period <YYYY-MM>', 'Pay period: the month the salary is paid (AGI period)')
+    .requiredOption('--gross <kronor>', 'Monthly gross salary, whole kronor', parseWholeKronor)
+    .option('--config <file>', 'Payroll config (default ~/.fortnox-mcp/payroll.json)')
+    .option('--absence <days>', 'Absence this period — not supported, stops', parseFloat)
+    .option('--sick-pay <kronor>', 'Sick pay this period — not supported, stops', parseFloat)
+    .option('--benefit <kronor>', 'Taxable benefits this period — not supported, stops', parseFloat)
+    .option('--one-time <kronor>', 'One-off amount this period — not supported, stops', parseFloat);
+}
+
+interface PayrollPeriodOpts {
+  period: string;
+  gross: number;
+  config?: string;
+  absence?: number;
+  sickPay?: number;
+  benefit?: number;
+  oneTime?: number;
+}
+
+async function payrollContext(opts: PayrollPeriodOpts) {
+  const { loadPayrollConfig } = await import('./payroll/config.js');
+  const { parsePeriod } = await import('./payroll/calculate.js');
+  const { loadTaxTableFor } = await import('./payroll/service.js');
+  const config = await loadPayrollConfig(opts.config);
+  const table = await loadTaxTableFor(config, parsePeriod(opts.period).year);
+  const unsupported = {
+    absence: opts.absence,
+    sickPay: opts.sickPay,
+    benefits: opts.benefit,
+    oneTimeAmount: opts.oneTime,
+  };
+  return { config, table, unsupported };
+}
+
+addPayrollPeriodOptions(
+  payroll
+    .command('run')
+    .description('Calculate the salary and (with --commit) book the salary voucher')
+    .requiredOption('--paid-on <date>', 'Actual payout date (YYYY-MM-DD), inside the period'),
+)
+  .option('--payslip <file>', 'Also write the payslip (Markdown) to this file')
+  .option('--overwrite', 'Overwrite an existing payslip file')
+  .option('--commit', 'Book the voucher in Fortnox (default is a dry run)')
+  .option('--yes', 'Skip the confirmation prompt (with --commit)')
+  .addHelpText(
+    'after',
+    `
+A dry run is the default: it prints the calculation, the voucher and the
+payslip and sends nothing. --commit books one voucher, dated the payout day:
+  D salary account / C 2710 tax / C 1930 net, and D 7510 / C 2730 contributions.
+A period that already has a payroll voucher in the series is refused.
+
+Example:
+  noxctl payroll run --period 2026-12 --gross 25000 --paid-on 2026-12-23
+  noxctl payroll run --period 2026-12 --gross 25000 --paid-on 2026-12-23 --commit`,
+  )
+  .action(
+    async (
+      opts: PayrollPeriodOpts & {
+        paidOn: string;
+        payslip?: string;
+        overwrite?: boolean;
+        commit?: boolean;
+        yes?: boolean;
+      },
+    ) => {
+      const { planPayrollRun, commitPayrollRun } = await import('./payroll/service.js');
+      const { config, table, unsupported } = await payrollContext(opts);
+      const plan = planPayrollRun(config, table, {
+        period: opts.period,
+        gross: opts.gross,
+        paidOn: opts.paidOn,
+        ...unsupported,
+      });
+      if (opts.payslip) {
+        const { writeBinaryFile } = await import('./safe-file-output.js');
+        const written = writeBinaryFile(
+          opts.payslip,
+          Buffer.from(plan.payslip, 'utf-8'),
+          opts.overwrite,
+        );
+        console.error(`Payslip written to ${written}.`);
+      }
+      if (!opts.commit) {
+        if (json()) {
+          console.log(JSON.stringify({ dryRun: true, ...plan }, null, 2));
+        } else {
+          console.log('Dry run — nothing was booked. Add --commit to book.\n');
+          console.log(
+            JSON.stringify({ calculation: plan.calculation, voucher: plan.voucher }, null, 2),
+          );
+          console.log(`\n${plan.payslip}`);
+        }
+        return;
+      }
+      if (
+        !(await confirmMutation(
+          `Book salary voucher for ${opts.period}`,
+          { yes: opts.yes },
+          plan.voucher,
+        ))
+      ) {
+        console.log('Cancelled.');
+        return;
+      }
+      const created = await commitPayrollRun(defaultFortnoxOperations, plan);
+      if (json()) {
+        console.log(JSON.stringify({ calculation: plan.calculation, voucher: created }, null, 2));
+      } else {
+        console.log(
+          `Booked ${String(created.VoucherSeries ?? '')}${String(created.VoucherNumber ?? '')} for ${opts.period}: gross ${plan.calculation.gross}, tax ${plan.calculation.tax}, net ${plan.calculation.net}, contributions ${plan.calculation.employerContributions}.`,
+        );
+      }
+    },
+  );
+
+addPayrollPeriodOptions(
+  payroll
+    .command('agi')
+    .description('Write the AGI XML file (huvuduppgift + individuppgift) for a period')
+    .requiredOption('--paid-on <date>', 'Salary payout date (YYYY-MM-DD), inside the period'),
+)
+  .requiredOption('--out <file>', 'Where to write the XML')
+  .option('--overwrite', 'Overwrite an existing file')
+  .option('--mileage-allowance', 'Tick "skattefri bilersättning" (field 050)')
+  .option('--per-diem', 'Tick "traktamente" (field 051)')
+  .option(
+    '--detect-allowances',
+    "Read the period's vouchers (read-only) and tick the boxes from the configured allowance accounts",
+  )
+  .addHelpText(
+    'after',
+    `
+Upload the file yourself in Skatteverket's e-service "Lämna
+arbetsgivardeklaration" → "Deklarera via fil" (BankID). Run a new schema
+version through Skatteverket's test service first.
+
+Example:
+  noxctl payroll agi --period 2026-12 --gross 25000 --paid-on 2026-12-23 --out agi-2026-12.xml --detect-allowances`,
+  )
+  .action(
+    async (
+      opts: PayrollPeriodOpts & {
+        paidOn: string;
+        out: string;
+        overwrite?: boolean;
+        mileageAllowance?: boolean;
+        perDiem?: boolean;
+        detectAllowances?: boolean;
+      },
+    ) => {
+      const { planAgi } = await import('./payroll/service.js');
+      const { config, table, unsupported } = await payrollContext(opts);
+      const plan = await planAgi(
+        config,
+        table,
+        { period: opts.period, gross: opts.gross, paidOn: opts.paidOn, ...unsupported },
+        {
+          flags: { mileageAllowance: opts.mileageAllowance, perDiem: opts.perDiem },
+          detect: opts.detectAllowances,
+          ops: defaultFortnoxOperations,
+        },
+      );
+      const { writeBinaryFile } = await import('./safe-file-output.js');
+      const written = writeBinaryFile(opts.out, Buffer.from(plan.xml, 'utf-8'), opts.overwrite);
+      const summary = {
+        File: written,
+        Period: opts.period,
+        SummaSkatteavdr: plan.calculation.tax,
+        SummaArbAvgSlf: plan.calculation.employerContributions,
+        Bilersattning: Boolean(plan.flags.mileageAllowance),
+        Traktamente: Boolean(plan.flags.perDiem),
+        Evidence: plan.evidence,
+      };
+      if (json()) {
+        console.log(JSON.stringify(summary, null, 2));
+      } else {
+        console.log(
+          `AGI ${opts.period} written to ${written}: tax ${summary.SummaSkatteavdr}, contributions ${summary.SummaArbAvgSlf}, bilersättning ${summary.Bilersattning ? 'yes' : 'no'}, traktamente ${summary.Traktamente ? 'yes' : 'no'}.`,
+        );
+        for (const line of plan.evidence) console.log(`  ${line}`);
+      }
+    },
+  );
+
+addPayrollPeriodOptions(
+  payroll
+    .command('book-agi-payment')
+    .description(
+      "Book the period's AGI through the tax account: deposit D1630/C1930 and draw D2710+D2730/C1630",
+    )
+    .requiredOption('--salary-paid-on <date>', 'Salary payout date of the period (YYYY-MM-DD)')
+    .requiredOption('--paid-on <date>', 'Date the money went from the bank to the tax account')
+    .requiredOption('--amount <kronor>', 'Amount deposited to the tax account', parseWholeKronor),
+)
+  .option(
+    '--drawn-on <date>',
+    'Date the AGI was drawn from the tax account (default: the 12th, 17th in Jan/Aug, past weekends; holidays not handled)',
+  )
+  .option('--commit', 'Book the vouchers in Fortnox (default is a dry run)')
+  .option('--yes', 'Skip the confirmation prompt (with --commit)')
+  .action(
+    async (
+      opts: PayrollPeriodOpts & {
+        salaryPaidOn: string;
+        paidOn: string;
+        amount: number;
+        drawnOn?: string;
+        commit?: boolean;
+        yes?: boolean;
+      },
+    ) => {
+      const { planAgiPayment, commitAgiPayment } = await import('./payroll/service.js');
+      const { config, table, unsupported } = await payrollContext(opts);
+      const plan = planAgiPayment(
+        config,
+        table,
+        { period: opts.period, gross: opts.gross, paidOn: opts.salaryPaidOn, ...unsupported },
+        { paidOn: opts.paidOn, amount: opts.amount, drawnOn: opts.drawnOn },
+      );
+      if (plan.difference !== 0) {
+        console.error(
+          `Note: the deposit differs from the drawn amount (${plan.drawnAmount}) by ${plan.difference} kr; the difference stays on ${config.accounts.taxAccount}.`,
+        );
+      }
+      const payload = { deposit: plan.deposit, draw: plan.draw };
+      if (!opts.commit) {
+        if (!json()) console.log('Dry run — nothing was booked. Add --commit to book.\n');
+        console.log(
+          JSON.stringify({ dryRun: true, ...payload, difference: plan.difference }, null, 2),
+        );
+        return;
+      }
+      if (
+        !(await confirmMutation(
+          `Book AGI deposit and draw for ${opts.period}`,
+          { yes: opts.yes },
+          payload,
+        ))
+      ) {
+        console.log('Cancelled.');
+        return;
+      }
+      const created = await commitAgiPayment(defaultFortnoxOperations, plan);
+      if (json()) {
+        console.log(JSON.stringify(created, null, 2));
+      } else {
+        console.log(
+          `Booked deposit ${String(created.deposit.VoucherSeries ?? '')}${String(created.deposit.VoucherNumber ?? '')} and draw ${String(created.draw.VoucherSeries ?? '')}${String(created.draw.VoucherNumber ?? '')} for ${opts.period}.`,
+        );
+      }
+    },
+  );
+
+payroll
+  .command('tax-table-import <file>')
+  .description(
+    "Validate Skatteverket's monthly tax-table TXT file and cache it for a year (~/.fortnox-mcp/payroll/)",
+  )
+  .requiredOption('--year <year>', 'Income year the table applies to', parsePositiveInteger)
+  .addHelpText(
+    'after',
+    `
+Download "Allmänna tabeller, månadslön (txt)" from skatteverket.se
+(Skattetabeller → Specialversioner för programföretag) and import it once a year.
+
+Example:
+  noxctl payroll tax-table-import ~/Downloads/allmanna-tabeller-manad.txt --year 2027`,
+  )
+  .action(async (file: string, opts: { year: number }) => {
+    const { importTaxTable } = await import('./payroll/service.js');
+    const result = await importTaxTable(file, opts.year);
+    outputConfirmation(
+      `Tax table ${opts.year} cached at ${result.file} (${result.tables.length} tables, ${result.rows} rows).`,
+      json(),
+      { File: result.file, Tables: result.tables, Rows: result.rows },
+    );
+  });
+
 // --- salary transactions (Lön) ---
 const salarytransactions = program
   .command('salary-transactions')
