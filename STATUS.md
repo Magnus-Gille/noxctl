@@ -9,9 +9,8 @@ below has a handoff comment from this date, except NOX-13 (unchanged) and the ne
 - **Merged but unreleased:** #267 (pilot payment identity, `stages` config), #270
   (`noxctl payroll`), #272 (50 more API operations, NOX-236; coverage 315 of 451, 136
   excluded, 0 missing), and dependency PRs #265, #268, #269. Release ticket: NOX-245.
-- **CI is blocked:** `npm audit --omit=dev` fails on `hono` < 4.13.26, which `overrides`
-  pins to 4.13.16 (NOX-244). #274 is red because of it; #273 was last run before the
-  advisory. Fix this first.
+- **CI:** `npm audit --omit=dev` failed on `hono` < 4.13.26. The PR that adds this section
+  (#275) also raises the `hono` override to 4.13.26 (NOX-244).
 - No open GitHub issues.
 
 ### In progress, waiting on the owner
@@ -29,7 +28,8 @@ below has a handoff comment from this date, except NOX-13 (unchanged) and the ne
 
 ### Ready to pick up
 
-- **NOX-244:** the `hono` override, then #274 and #273.
+- **#274 and #273 (Dependabot):** rebase and rerun CI once #275 is merged, then merge with
+  the owner's ok. Close NOX-244 after that.
 - **NOX-242:** schema-audit drift on `customer-reference-update`. Likely cause: `c24cc4f`
   in #272 changed the schema without refreshing the baseline. Needs a fresh spec.
 - **NOX-246:** an unpushed `noxctl general-ledger export` command is reported in a local
