@@ -1,5 +1,50 @@
 # Project Status
 
+## Handoff — 2026-12-29
+
+Work is being handed to another agent. Tickets are in Plane (`NOX`); each open ticket
+below has a handoff comment from this date, except NOX-13 (unchanged) and the new ones.
+
+- **Released:** `noxctl@0.16.0` (2026-11-28). `main` is at `e2ba856`, ahead of npm.
+- **Merged but unreleased:** #267 (pilot payment identity, `stages` config), #270
+  (`noxctl payroll`), #272 (50 more API operations, NOX-236; coverage 315 of 451, 136
+  excluded, 0 missing), and dependency PRs #265, #268, #269. Release ticket: NOX-245.
+- **CI is blocked:** `npm audit --omit=dev` fails on `hono` < 4.13.26, which `overrides`
+  pins to 4.13.16 (NOX-244). #274 is red because of it; #273 was last run before the
+  advisory. Fix this first.
+- No open GitHub issues.
+
+### In progress, waiting on the owner
+
+- **NOX-234 (payroll):** code merged. Not done: the December dry-run comparison and
+  noxctl's own AGI file in Skatteverket's test service. The owner must first decide
+  whether `noxctl payroll` is still needed, since Accounted's own payroll passed that
+  check on 2026-12-27.
+- **NOX-211 / NOX-212 (pilot payments and credits):** code merged; the live pilot has
+  only `stages.issue` on, and no payment or credit has gone through it. The owner must
+  decide whether to run them or end shadow mirroring. Do not change `revision` in the
+  pilot config: it ends the pilot.
+- **NOX-245 (release):** timing is the owner's call, and only the owner can run
+  `npm publish`.
+
+### Ready to pick up
+
+- **NOX-244:** the `hono` override, then #274 and #273.
+- **NOX-242:** schema-audit drift on `customer-reference-update`. Likely cause: `c24cc4f`
+  in #272 changed the schema without refreshing the baseline. Needs a fresh spec.
+- **NOX-246:** an unpushed `noxctl general-ledger export` command is reported in a local
+  worktree on the maintainer's Mac. Push it before any cleanup. Not verified here.
+- **NOX-239:** field gap in the MCP write schemas (765 field issues on 2026-12-28). Not started.
+- **NOX-247:** live checks that need more scopes or settings in Fortnox.
+
+### Blocked or closed
+
+- NOX-13 and NOX-175 wait on Fortnox.
+- Cancelled by the owner on 2026-12-27: NOX-176, NOX-237 (URL connections stay excluded
+  for security), NOX-238, NOX-240, NOX-241.
+
+The sections below are earlier handoffs, kept for history.
+
 ## Status — 2026-12-11
 
 - **Released:** `noxctl@0.16.0` (release PR #264, `80f21d0`, 2026-11-28). npm publish verified and GitHub release created.
